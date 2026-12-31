@@ -170,6 +170,40 @@
         },
 
         {
+            "name"  : "file-transfer",
+            "fields" : [
+                {
+                    "name"    : "enable-drive",
+                    "type"    : "BOOLEAN",
+                    "options" : [ "true" ]
+                },
+                {
+                    "name"  : "drive-name",
+                    "type"  : "TEXT"
+                },
+                {
+                    "name"  : "drive-path",
+                    "type"  : "TEXT"
+                },
+                {
+                    "name"    : "create-drive-path",
+                    "type"    : "BOOLEAN",
+                    "options" : [ "true" ]
+                },
+                {
+                    "name"    : "disable-download",
+                    "type"    : "BOOLEAN",
+                    "options" : [ "true" ]
+                },
+                {
+                    "name"    : "disable-upload",
+                    "type"    : "BOOLEAN",
+                    "options" : [ "true" ]
+                }
+            ]
+        },
+
+        {
             "name"  : "sftp",
             "fields" : [
                 {

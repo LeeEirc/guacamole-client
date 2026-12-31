@@ -769,6 +769,12 @@ angular.module('client').controller('clientController', ['$scope', '$routeParams
         $scope.filesystemMenuContents = null;
     };
 
+    // Close the file browser if its underlying filesystem is withdrawn.
+    $scope.$on('guacFilesystemRemoved', function filesystemRemoved(event, filesystem) {
+        if ($scope.filesystemMenuContents === filesystem)
+            $scope.hideFilesystemMenu();
+    });
+
     /**
      * Shows the filesystem menu, displaying the contents of the given
      * filesystem within it.
@@ -847,6 +853,10 @@ angular.module('client').controller('clientController', ['$scope', '$routeParams
      *     The files to upload.
      */
     $scope.uploadFiles = function uploadFiles(files) {
+
+        // The filesystem may have disappeared while choosing local files.
+        if (!$scope.filesystemMenuContents)
+            return;
 
         // Upload each file
         for (var i = 0; i < files.length; i++)
