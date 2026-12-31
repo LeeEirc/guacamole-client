@@ -47,6 +47,13 @@ public class InputStreamInterceptingFilter
             LoggerFactory.getLogger(InputStreamInterceptingFilter.class);
 
     /**
+     * Whether the final blob acknowledgment also confirms completion of a
+     * VNC upload. The HTTP request owns the acknowledgments for its blobs,
+     * while the browser owns opening and ending the Guacamole stream.
+     */
+    private final boolean vnc;
+
+    /**
      * Creates a new InputStreamInterceptingFilter which selectively intercepts
      * "ack" instructions. The required "blob" and "end" instructions will
      * automatically be sent over the given tunnel based on the content of
@@ -58,6 +65,7 @@ public class InputStreamInterceptingFilter
      */
     public InputStreamInterceptingFilter(GuacamoleTunnel tunnel) {
         super(tunnel);
+        vnc = "vnc".equals(tunnel.getSocket().getProtocol());
     }
 
     /**
@@ -128,8 +136,14 @@ public class InputStreamInterceptingFilter
 
             logger.debug("Unable to read data of intercepted input stream.", e);
 
-            // Close stream, send end if the stream is still valid
-            if (closeInterceptedStream(stream))
+            // Report the failed HTTP upload before unblocking its request.
+            // The browser sends "end" on failure, cancelling the VNC upload.
+            if (vnc) {
+                stream.setStreamError(new GuacamoleStreamException(
+                        GuacamoleStatus.SERVER_ERROR, "Unable to read upload."));
+                closeInterceptedStream(stream);
+            }
+            else if (closeInterceptedStream(stream))
                 sendEnd(stream.getIndex());
 
         }
@@ -144,19 +158,22 @@ public class InputStreamInterceptingFilter
      *
      * @param instruction
      *     The "ack" instruction being handled.
+     *
+     * @return
+     *     The original instruction, or null if consumed by this filter.
      */
-    private void handleAck(GuacamoleInstruction instruction) {
+    private GuacamoleInstruction handleAck(GuacamoleInstruction instruction) {
 
         // Verify all required arguments are present
         List<String> args = instruction.getArgs();
         if (args.size() < 3)
-            return;
+            return instruction;
 
         // Pull associated stream
         String index = args.get(0);
         InterceptedStream<InputStream> stream = getInterceptedStream(index);
         if (stream == null)
-            return;
+            return instruction;
 
         // Pull status code
         String status = args.get(2);
@@ -179,12 +196,14 @@ public class InputStreamInterceptingFilter
             // Flag error and close stream
             stream.setStreamError(code, args.get(1));
             closeInterceptedStream(stream);
-            return;
 
         }
+        else
+            readNextBlob(stream);
 
-        // Send next blob
-        readNextBlob(stream);
+        // A VNC upload's result is returned through the HTTP request. A
+        // duplicate ACK over the tunnel could reach a reused stream index.
+        return vnc ? null : instruction;
 
     }
 
@@ -194,7 +213,7 @@ public class InputStreamInterceptingFilter
 
         // Intercept "ack" instructions for in-progress streams
         if (instruction.getOpcode().equals("ack"))
-            handleAck(instruction);
+            return handleAck(instruction);
 
         // Pass instruction through untouched
         return instruction;

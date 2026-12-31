@@ -28,6 +28,7 @@ angular.module('client').factory('ManagedFileUpload', ['$rootScope', '$injector'
     var ManagedFileTransferState = $injector.get('ManagedFileTransferState');
 
     // Required services
+    var $q             = $injector.get('$q');
     var requestService = $injector.get('requestService');
     var tunnelService  = $injector.get('tunnelService');
 
@@ -113,15 +114,21 @@ angular.module('client').factory('ManagedFileUpload', ['$rootScope', '$injector'
         var client = managedClient.client;
         var tunnel = managedClient.tunnel;
 
+        // UltraVNC requires the file size up front. This also lets guacd
+        // distinguish a complete file from an upload interrupted mid-stream.
+        var mimetype = file.type;
+        if (managedClient.protocol === 'vnc')
+            mimetype = (mimetype || 'application/octet-stream') + '; size=' + file.size;
+
         // Open file for writing
         var stream;
         if (!object)
-            stream = client.createFileStream(file.type, file.name);
+            stream = client.createFileStream(mimetype, file.name);
 
         // If object/streamName specified, upload to that instead of a file
         // stream
         else
-            stream = object.createOutputStream(file.type, streamName);
+            stream = object.createOutputStream(mimetype, streamName);
 
         // Notify that the file transfer is pending
         $rootScope.$evalAsync(function uploadStreamOpen() {
@@ -151,15 +158,17 @@ angular.module('client').factory('ManagedFileUpload', ['$rootScope', '$injector'
                 return;
             }
 
-            // Begin upload
-            tunnelService.uploadToStream(tunnel.uuid, stream, file, function uploadContinuing(length) {
-                $rootScope.$apply(function uploadStreamProgress() {
-                    managedFileUpload.progress = length;
+            // The opening ACK is the final ACK for an empty VNC file.
+            var upload = (managedClient.protocol === 'vnc' && file.size === 0)
+                ? $q.when()
+                : tunnelService.uploadToStream(tunnel.uuid, stream, file, function uploadContinuing(length) {
+                    $rootScope.$apply(function uploadStreamProgress() {
+                        managedFileUpload.progress = length;
+                    });
                 });
-            })
 
             // Notify if upload succeeds
-            .then(function uploadSuccessful() {
+            upload.then(function uploadSuccessful() {
 
                 // Upload complete
                 managedFileUpload.progress = file.size;

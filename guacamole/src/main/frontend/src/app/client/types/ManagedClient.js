@@ -178,6 +178,14 @@ angular.module('client').factory('ManagedClient', ['$rootScope', '$injector',
         this.protocol = template.protocol || null;
 
         /**
+         * A promise which resolves once the tunnel's protocol lookup finishes,
+         * or null if the lookup has not yet started.
+         *
+         * @type {Promise}
+         */
+        this.protocolReady = null;
+
+        /**
          * An array of forms describing all known parameters for the connection
          * in use, including those which may not be editable.
          *
@@ -464,7 +472,7 @@ angular.module('client').factory('ManagedClient', ['$rootScope', '$injector',
         // Pull protocol-specific information from tunnel once tunnel UUID is
         // known
         tunnel.onuuid = function tunnelAssignedUUID(uuid) {
-            tunnelService.getProtocol(uuid).then(function protocolRetrieved(protocol) {
+            managedClient.protocolReady = tunnelService.getProtocol(uuid).then(function protocolRetrieved(protocol) {
                 managedClient.protocol = protocol.name;
                 managedClient.forms = protocol.connectionForms;
             }, requestService.WARN);
@@ -722,7 +730,16 @@ angular.module('client').factory('ManagedClient', ['$rootScope', '$injector',
         // Handle any received filesystem objects
         client.onfilesystem = function fileSystemReceived(object, name) {
             $rootScope.$apply(function exposeFilesystem() {
-                managedClient.filesystems.push(ManagedFilesystem.getInstance(managedClient, object, name));
+                const filesystem = ManagedFilesystem.getInstance(managedClient, object, name);
+                managedClient.filesystems.push(filesystem);
+
+                // A remote drive may disappear while the desktop remains open.
+                object.onundefine = function filesystemRemoved() {
+                    $rootScope.$apply(function removeFilesystem() {
+                        _.pull(managedClient.filesystems, filesystem);
+                        $rootScope.$broadcast('guacFilesystemRemoved', filesystem);
+                    });
+                };
             });
         };
 
@@ -849,8 +866,16 @@ angular.module('client').factory('ManagedClient', ['$rootScope', '$injector',
             streamName = (directory || filesystem.currentDirectory).streamName + '/' + file.name;
         }
 
-        // Start and manage file upload
-        managedClient.uploads.push(ManagedFileUpload.getInstance(managedClient, file, object, streamName));
+        // A drop may arrive before the protocol lookup completes. Capture the
+        // destination above, but wait for protocol-specific upload metadata.
+        var startUpload = function startUpload() {
+            managedClient.uploads.push(ManagedFileUpload.getInstance(managedClient, file, object, streamName));
+        };
+
+        if (!managedClient.protocol && managedClient.protocolReady)
+            managedClient.protocolReady.then(startUpload);
+        else
+            startUpload();
 
     };
 
